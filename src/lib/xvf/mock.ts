@@ -147,11 +147,11 @@ export function mockOnDfuOutput(listener: DfuOutputListener): () => void {
   return () => STATE.dfuListeners.delete(listener);
 }
 
-export async function mockListCommands(): Promise<ParameterInfo[]> {
+export async function mockListCommands(pid?: number): Promise<ParameterInfo[]> {
   // Lazy import to keep the table close to the catalog logic that already
-  // mirrors the Rust definitions.
-  const { PARAMETER_CATALOG } = await import("./catalog");
-  return PARAMETER_CATALOG.slice();
+  // mirrors the Rust definitions. Variant-aware, same as the backend.
+  const { parametersForPid } = await import("./catalog");
+  return parametersForPid(pid);
 }
 
 export async function mockListDevices(): Promise<DeviceInfo[]> {
@@ -171,7 +171,7 @@ export async function mockConnect(args: ConnectArgs): Promise<DeviceInfo> {
   if (!dev) throw new Error(`No device found for vid=0x${vid.toString(16)}`);
   STATE.current = dev;
   if (!dev.isDfu) {
-    const params = await mockListCommands();
+    const params = await mockListCommands(dev.pid);
     ensureValues(params);
   }
   emit("info", `Mock: connected to ${dev.product ?? "device"}`);

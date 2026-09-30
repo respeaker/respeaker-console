@@ -1,13 +1,31 @@
-// Parameter table for reSpeaker XVF3800.
-// Direct port of PARAMETERS in `xvf_host.py`.
+// Parameter tables for reSpeaker XVF3800, organized by board variant.
+// Ported from the per-PID variants of `xvf_host.py` (XMOS/Seeed reference
+// host scripts).
+//
+// Different firmware PIDs expose slightly different command sets:
+// - 0x001A          : AIC3104 codec level controls, onboard Mute button (GPI
+//                     block, resid 36), USB direct output channels 3-6,
+//                     GPO_READ_VALUES length 5
+// - 0x001C..=0x0023 : AIC3104 codec level controls, USB direct output
+//                     channels 3-6, GPO_READ_VALUES length 6, no GPI block
+// - 0x0024          : no AIC3104 controls, no GPI block, no USB direct
+//                     output channels 3-6, GPO_READ_VALUES length 5
+//
+// Everything else is shared and lives in `COMMON_PARAMETERS`. Variant-only
+// commands (and the length-varying `GPO_READ_VALUES`) live in the per-variant
+// `VARIANT_*_PARAMETERS` tables.
+//
+// Internal/test-only commands from the reference scripts
+// (TEST_AEC_DISABLE_CONTROL, SPECIAL_CMD_AEC_*, AEC_FILTER_CMD_ABORT,
+// PP_NL_MODEL_CMD_ABORT, PP_EQUALIZATION_CMD_ABORT, PP_MGSCALE) are
+// deliberately not exposed.
 //
 // Each entry: (name, resid, cmdid, length, access, kind, description)
 // - access: "ro" (read-only), "wo" (write-only), "rw" (read-write)
 // - kind:   primitive data type name used for encoding / decoding payloads
 //
-// Keep this list in sync with the reference Python host script. Any command
-// added here is automatically exposed to the frontend via the
-// `xvf_list_commands` Tauri command.
+// Unknown PIDs fall back to the union of all tables (see `find_for` /
+// `for_variant` with `None`), matching the historical single-table behavior.
 
 use serde::Serialize;
 
@@ -32,6 +50,43 @@ impl Parameter {
     }
 }
 
+/// Board variant derived from the USB product ID.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum BoardVariant {
+    /// PID 0x001A: AIC3104 codec, onboard Mute button (GPI block),
+    /// USB direct output channels 3-6, 5 GPO pins.
+    A,
+    /// PID 0x001C..=0x0023: AIC3104 codec, USB direct output channels 3-6,
+    /// 6 GPO pins, no GPI block.
+    B,
+    /// PID 0x0024: no AIC3104 controls, no GPI block, no USB direct output
+    /// channels 3-6, 5 GPO pins.
+    C,
+}
+
+impl BoardVariant {
+    /// Map a USB product ID to a board variant. Returns `None` for PIDs we
+    /// have not seen yet; callers should treat `None` as "union of all
+    /// tables" (see module docs).
+    pub fn from_pid(pid: u16) -> Option<BoardVariant> {
+        match pid {
+            0x001A => Some(BoardVariant::A),
+            0x001C..=0x0023 => Some(BoardVariant::B),
+            0x0024 => Some(BoardVariant::C),
+            _ => None,
+        }
+    }
+
+    /// Variant-specific parameter table (extras + length overrides).
+    pub fn parameters(self) -> &'static [Parameter] {
+        match self {
+            BoardVariant::A => VARIANT_A_PARAMETERS,
+            BoardVariant::B => VARIANT_B_PARAMETERS,
+            BoardVariant::C => VARIANT_C_PARAMETERS,
+        }
+    }
+}
+
 macro_rules! p {
     ($name:literal, $resid:literal, $cmdid:literal, $length:literal, $access:literal, $kind:literal, $desc:literal) => {
         Parameter {
@@ -46,7 +101,8 @@ macro_rules! p {
     };
 }
 
-pub static PARAMETERS: &[Parameter] = &[
+// Commands shared by every known variant.
+pub static COMMON_PARAMETERS: &[Parameter] = &[
     // APPLICATION_SERVICER_RESID commands
     p!(
         "VERSION",
@@ -513,6 +569,33 @@ pub static PARAMETERS: &[Parameter] = &[
         "Category and source for L output channel"
     ),
     p!(
+        "AUDIO_MGR_OP_L_PK0",
+        35,
+        16,
+        2,
+        "rw",
+        "uint8",
+        "Category and source for first L channel source in packed mode"
+    ),
+    p!(
+        "AUDIO_MGR_OP_L_PK1",
+        35,
+        17,
+        2,
+        "rw",
+        "uint8",
+        "Category and source for second L channel source in packed mode"
+    ),
+    p!(
+        "AUDIO_MGR_OP_L_PK2",
+        35,
+        18,
+        2,
+        "rw",
+        "uint8",
+        "Category and source for third L channel source in packed mode"
+    ),
+    p!(
         "AUDIO_MGR_OP_R",
         35,
         19,
@@ -520,6 +603,42 @@ pub static PARAMETERS: &[Parameter] = &[
         "rw",
         "uint8",
         "Category and source for R output channel"
+    ),
+    p!(
+        "AUDIO_MGR_OP_R_PK0",
+        35,
+        20,
+        2,
+        "rw",
+        "uint8",
+        "Category and source for first R channel source in packed mode"
+    ),
+    p!(
+        "AUDIO_MGR_OP_R_PK1",
+        35,
+        21,
+        2,
+        "rw",
+        "uint8",
+        "Category and source for second R channel source in packed mode"
+    ),
+    p!(
+        "AUDIO_MGR_OP_R_PK2",
+        35,
+        22,
+        2,
+        "rw",
+        "uint8",
+        "Category and source for third R channel source in packed mode"
+    ),
+    p!(
+        "AUDIO_MGR_OP_ALL",
+        35,
+        23,
+        12,
+        "rw",
+        "uint8",
+        "Category and source for all L and R packed sources"
     ),
     p!(
         "I2S_INACTIVE",
@@ -557,16 +676,9 @@ pub static PARAMETERS: &[Parameter] = &[
         "uint8",
         "Indicates if the DAC performs DSP on far-end reference"
     ),
-    // GPO_SERVICER_RESID / LED commands
-    p!(
-        "GPO_READ_VALUES",
-        20,
-        0,
-        5,
-        "ro",
-        "uint8",
-        "Get current logic level of all GPO pins"
-    ),
+    // GPO_SERVICER_RESID / LED commands.
+    // GPO_READ_VALUES is NOT here: its length differs between variants, so it
+    // lives in the per-variant tables.
     p!(
         "GPO_WRITE_VALUE",
         20,
@@ -575,6 +687,33 @@ pub static PARAMETERS: &[Parameter] = &[
         "wo",
         "uint8",
         "Set current logic level of a GPO pin"
+    ),
+    p!(
+        "GPO_PORT_PIN_INDEX",
+        20,
+        2,
+        2,
+        "rw",
+        "uint32",
+        "GPO port index and pin index that following commands are directed to"
+    ),
+    p!(
+        "GPO_PIN_VAL",
+        20,
+        3,
+        3,
+        "wo",
+        "uint8",
+        "Write one pin of a GPO port: port_index, pin_index, value"
+    ),
+    p!(
+        "GPO_PIN_ACTIVE_LEVEL",
+        20,
+        4,
+        1,
+        "rw",
+        "uint32",
+        "Active level of the selected GPO port/pin. 1=ACTIVE_HIGH, 0=ACTIVE_LOW"
     ),
     p!(
         "LED_EFFECT",
@@ -894,10 +1033,291 @@ pub static PARAMETERS: &[Parameter] = &[
     ),
 ];
 
-pub fn find(name: &str) -> Option<&'static Parameter> {
-    PARAMETERS
+// Commands only present on variant A (PID 0x001A).
+pub static VARIANT_A_PARAMETERS: &[Parameter] = &[
+    p!(
+        "GPO_READ_VALUES",
+        20,
+        0,
+        5,
+        "ro",
+        "uint8",
+        "Get current logic level of all GPO pins"
+    ),
+    p!(
+        "AIC3104_HP_LEVEL",
+        48,
+        11,
+        1,
+        "rw",
+        "uint8",
+        "AIC3104 headphone level [0..9]"
+    ),
+    p!(
+        "AIC3104_LINEOUT_LEVEL",
+        48,
+        12,
+        1,
+        "rw",
+        "uint8",
+        "AIC3104 lineout level [0..9]"
+    ),
+    p!(
+        "AUDIO_MGR_OP_CH3",
+        35,
+        28,
+        2,
+        "rw",
+        "uint8",
+        "Category and source for USB direct output channel 3"
+    ),
+    p!(
+        "AUDIO_MGR_OP_CH4",
+        35,
+        29,
+        2,
+        "rw",
+        "uint8",
+        "Category and source for USB direct output channel 4"
+    ),
+    p!(
+        "AUDIO_MGR_OP_CH5",
+        35,
+        30,
+        2,
+        "rw",
+        "uint8",
+        "Category and source for USB direct output channel 5"
+    ),
+    p!(
+        "AUDIO_MGR_OP_CH6",
+        35,
+        31,
+        2,
+        "rw",
+        "uint8",
+        "Category and source for USB direct output channel 6"
+    ),
+    // IO_CONFIG_SERVICER_RESID (GPI / onboard Mute button)
+    p!(
+        "GPI_READ_VALUES",
+        36,
+        0,
+        3,
+        "ro",
+        "uint8",
+        "Current logic level of all GPI pins (Mute button, X1D13, X1D34)"
+    ),
+    p!(
+        "GPI_INDEX",
+        36,
+        1,
+        1,
+        "rw",
+        "uint8",
+        "Pin index for subsequent GPI commands. 0 = onboard Mute button"
+    ),
+    p!(
+        "GPI_EVENT_CONFIG",
+        36,
+        2,
+        1,
+        "rw",
+        "uint8",
+        "Event config for the selected pin: 0=None, 1=Falling, 2=Rising, 3=Both"
+    ),
+    p!(
+        "GPI_ACTIVE_LEVEL",
+        36,
+        3,
+        1,
+        "rw",
+        "uint8",
+        "Active level for the selected pin"
+    ),
+    p!(
+        "GPI_VALUE",
+        36,
+        4,
+        1,
+        "ro",
+        "uint8",
+        "Current logic level of the selected GPI pin (1 = active)"
+    ),
+    p!(
+        "GPI_EVENT_PENDING",
+        36,
+        5,
+        1,
+        "ro",
+        "uint8",
+        "Read and clear the pending event for the selected GPI pin"
+    ),
+    p!(
+        "GPI_VALUE_ALL",
+        36,
+        6,
+        1,
+        "ro",
+        "uint32",
+        "Active-state bitmap for all GPI pins (bit n = pin n)"
+    ),
+    p!(
+        "GPI_EVENT_PENDING_ALL",
+        36,
+        7,
+        1,
+        "ro",
+        "uint32",
+        "Read and clear the pending-event bitmap for all GPI pins"
+    ),
+    p!(
+        "MUTE_FUNCTION_ENABLE",
+        36,
+        8,
+        1,
+        "rw",
+        "uint8",
+        "Enable/disable the built-in Mute action: 0=disabled, 1=enabled"
+    ),
+];
+
+// Commands only present on variant B (PID 0x001C..=0x0023).
+pub static VARIANT_B_PARAMETERS: &[Parameter] = &[
+    p!(
+        "GPO_READ_VALUES",
+        20,
+        0,
+        6,
+        "ro",
+        "uint8",
+        "Get current logic level of all GPO pins"
+    ),
+    p!(
+        "AIC3104_HP_LEVEL",
+        48,
+        11,
+        1,
+        "rw",
+        "uint8",
+        "AIC3104 headphone level [0..9]"
+    ),
+    p!(
+        "AIC3104_LINEOUT_LEVEL",
+        48,
+        12,
+        1,
+        "rw",
+        "uint8",
+        "AIC3104 lineout level [0..9]"
+    ),
+    p!(
+        "AUDIO_MGR_OP_CH3",
+        35,
+        28,
+        2,
+        "rw",
+        "uint8",
+        "Category and source for USB direct output channel 3"
+    ),
+    p!(
+        "AUDIO_MGR_OP_CH4",
+        35,
+        29,
+        2,
+        "rw",
+        "uint8",
+        "Category and source for USB direct output channel 4"
+    ),
+    p!(
+        "AUDIO_MGR_OP_CH5",
+        35,
+        30,
+        2,
+        "rw",
+        "uint8",
+        "Category and source for USB direct output channel 5"
+    ),
+    p!(
+        "AUDIO_MGR_OP_CH6",
+        35,
+        31,
+        2,
+        "rw",
+        "uint8",
+        "Category and source for USB direct output channel 6"
+    ),
+];
+
+// Commands only present on variant C (PID 0x0024).
+pub static VARIANT_C_PARAMETERS: &[Parameter] = &[p!(
+    "GPO_READ_VALUES",
+    20,
+    0,
+    5,
+    "ro",
+    "uint8",
+    "Get current logic level of all GPO pins"
+)];
+
+/// Look up a parameter by name (case-insensitive).
+///
+/// - `Some(variant)`: search the variant's own table first (so its
+///   `GPO_READ_VALUES` length wins), then the common table.
+/// - `None`: search all tables and return the first match. This is the
+///   union fallback used for unknown PIDs and for device-less lookups.
+pub fn find_for(variant: Option<BoardVariant>, name: &str) -> Option<&'static Parameter> {
+    fn find_in(table: &'static [Parameter], name: &str) -> Option<&'static Parameter> {
+        table.iter().find(|p| p.name.eq_ignore_ascii_case(name))
+    }
+
+    match variant {
+        Some(v) => find_in(v.parameters(), name).or_else(|| find_in(COMMON_PARAMETERS, name)),
+        None => [
+            VARIANT_A_PARAMETERS,
+            VARIANT_B_PARAMETERS,
+            VARIANT_C_PARAMETERS,
+            COMMON_PARAMETERS,
+        ]
         .iter()
-        .find(|p| p.name.eq_ignore_ascii_case(name))
+        .find_map(|table| find_in(table, name)),
+    }
+}
+
+/// Union-mode lookup by name. Equivalent to `find_for(None, name)`.
+pub fn find(name: &str) -> Option<&'static Parameter> {
+    find_for(None, name)
+}
+
+/// List the parameters available for a board variant.
+///
+/// - `Some(variant)`: variant table followed by the common table.
+/// - `None`: union of every table, de-duplicated by name (the first
+///   occurrence wins, so `GPO_READ_VALUES` reports the length-5 variant).
+pub fn for_variant(variant: Option<BoardVariant>) -> Vec<&'static Parameter> {
+    match variant {
+        Some(v) => v
+            .parameters()
+            .iter()
+            .chain(COMMON_PARAMETERS.iter())
+            .collect(),
+        None => {
+            let mut out: Vec<&'static Parameter> = Vec::new();
+            for table in [
+                VARIANT_A_PARAMETERS,
+                VARIANT_B_PARAMETERS,
+                VARIANT_C_PARAMETERS,
+                COMMON_PARAMETERS,
+            ] {
+                for param in table {
+                    if !out.iter().any(|existing| existing.name == param.name) {
+                        out.push(param);
+                    }
+                }
+            }
+            out
+        }
+    }
 }
 
 pub fn response_length(param: &Parameter) -> usize {
@@ -909,4 +1329,63 @@ pub fn response_length(param: &Parameter) -> usize {
         _ => 4,
     };
     1 + (param.length as usize) * per
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pid_mapping() {
+        assert_eq!(BoardVariant::from_pid(0x001A), Some(BoardVariant::A));
+        assert_eq!(BoardVariant::from_pid(0x001C), Some(BoardVariant::B));
+        assert_eq!(BoardVariant::from_pid(0x0023), Some(BoardVariant::B));
+        assert_eq!(BoardVariant::from_pid(0x0024), Some(BoardVariant::C));
+        assert_eq!(BoardVariant::from_pid(0x001B), None);
+        assert_eq!(BoardVariant::from_pid(0x0025), None);
+    }
+
+    #[test]
+    fn gpo_read_values_length_per_variant() {
+        assert_eq!(find_for(Some(BoardVariant::A), "GPO_READ_VALUES").unwrap().length, 5);
+        assert_eq!(find_for(Some(BoardVariant::B), "GPO_READ_VALUES").unwrap().length, 6);
+        assert_eq!(find_for(Some(BoardVariant::C), "GPO_READ_VALUES").unwrap().length, 5);
+        // Union fallback keeps the first (length 5) definition.
+        assert_eq!(find_for(None, "GPO_READ_VALUES").unwrap().length, 5);
+    }
+
+    #[test]
+    fn variant_specific_commands() {
+        // GPI block only on A
+        assert!(find_for(Some(BoardVariant::A), "GPI_READ_VALUES").is_some());
+        assert!(find_for(Some(BoardVariant::B), "GPI_READ_VALUES").is_none());
+        assert!(find_for(Some(BoardVariant::C), "GPI_READ_VALUES").is_none());
+        // AIC3104 on A and B, not C
+        assert!(find_for(Some(BoardVariant::A), "AIC3104_HP_LEVEL").is_some());
+        assert!(find_for(Some(BoardVariant::B), "AIC3104_HP_LEVEL").is_some());
+        assert!(find_for(Some(BoardVariant::C), "AIC3104_HP_LEVEL").is_none());
+        // USB direct output channels on A and B, not C
+        assert!(find_for(Some(BoardVariant::A), "AUDIO_MGR_OP_CH3").is_some());
+        assert!(find_for(Some(BoardVariant::B), "AUDIO_MGR_OP_CH6").is_some());
+        assert!(find_for(Some(BoardVariant::C), "AUDIO_MGR_OP_CH3").is_none());
+        // Everything is reachable via the union fallback.
+        assert!(find_for(None, "GPI_READ_VALUES").is_some());
+        assert!(find_for(None, "AUDIO_MGR_OP_CH6").is_some());
+        // Common commands resolve for every variant.
+        for v in [BoardVariant::A, BoardVariant::B, BoardVariant::C] {
+            assert!(find_for(Some(v), "VERSION").is_some());
+            assert!(find_for(Some(v), "AUDIO_MGR_OP_ALL").is_some());
+        }
+    }
+
+    #[test]
+    fn for_variant_lists_have_no_duplicate_names() {
+        for v in [None, Some(BoardVariant::A), Some(BoardVariant::B), Some(BoardVariant::C)] {
+            let list = for_variant(v);
+            let mut names: Vec<&str> = list.iter().map(|p| p.name).collect();
+            names.sort_unstable();
+            names.dedup();
+            assert_eq!(names.len(), list.len(), "duplicate names for {:?}", v);
+        }
+    }
 }

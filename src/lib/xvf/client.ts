@@ -37,9 +37,16 @@ import type {
 
 // ----- Command wrappers -----
 
-export async function listCommands(): Promise<ParameterInfo[]> {
-  if (isMockEnv()) return mockListCommands();
-  return invoke<ParameterInfo[]>("xvf_list_commands");
+/**
+ * List the commands available for a board.
+ *
+ * Pass the connected device's `pid` to get its variant-specific table.
+ * Omit it (or pass an unknown pid) to get the union of all tables — the
+ * backend applies the same fallback for unknown PIDs.
+ */
+export async function listCommands(pid?: number): Promise<ParameterInfo[]> {
+  if (isMockEnv()) return mockListCommands(pid);
+  return invoke<ParameterInfo[]>("xvf_list_commands", { pid });
 }
 
 export async function listDevices(vid?: number): Promise<DeviceInfo[]> {

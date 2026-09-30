@@ -21,7 +21,7 @@ use tauri::{AppHandle, Emitter};
 use super::device::{
     list_devices_with_vid, DeviceDescriptor, ReadValue, XvfDevice, XvfError, DEFAULT_VID,
 };
-use super::parameters::{self, Parameter};
+use super::parameters::{self, BoardVariant, Parameter};
 
 static CURRENT_DEVICE: Lazy<Mutex<Option<XvfDevice>>> = Lazy::new(|| Mutex::new(None));
 
@@ -379,10 +379,25 @@ fn normalize_values(param: &Parameter, values: Vec<Value>) -> Result<Vec<f64>, S
 
 // ----- Tauri commands -----
 
+/// List the commands available for a board.
+///
+/// Variant resolution order:
+/// - `pid` given and known  -> that board variant's table
+/// - `pid` given but unknown, or no pid and no connected device
+///   -> union of all tables (unknown PID fallback)
+/// - no `pid`, device connected -> the connected device's variant table
 #[tauri::command]
-pub fn xvf_list_commands() -> Vec<ParameterDto> {
-    parameters::PARAMETERS
-        .iter()
+pub fn xvf_list_commands(pid: Option<u16>) -> Vec<ParameterDto> {
+    let variant = match pid {
+        Some(p) => BoardVariant::from_pid(p),
+        None => CURRENT_DEVICE
+            .lock()
+            .ok()
+            .and_then(|guard| guard.as_ref().map(|dev| dev.variant()))
+            .flatten(),
+    };
+    parameters::for_variant(variant)
+        .into_iter()
         .map(ParameterDto::from)
         .collect()
 }
@@ -484,13 +499,14 @@ pub fn xvf_current_device() -> Result<Option<DeviceInfoDto>, String> {
 
 #[tauri::command]
 pub fn xvf_read(app: AppHandle, name: String) -> Result<Vec<Value>, String> {
-    let param = parameters::find(&name).ok_or_else(|| format!("Unknown parameter: {}", name))?;
     let guard = CURRENT_DEVICE
         .lock()
         .map_err(|e| format!("lock poisoned: {}", e))?;
     let dev = guard
         .as_ref()
         .ok_or_else(|| XvfError::NotConnected.to_string())?;
+    let param = parameters::find_for(dev.variant(), &name)
+        .ok_or_else(|| format!("Unknown parameter: {}", name))?;
     match dev.read_parameter(param) {
         Ok(values) => Ok(read_values_to_json(values)),
         Err(e) => {
@@ -502,14 +518,15 @@ pub fn xvf_read(app: AppHandle, name: String) -> Result<Vec<Value>, String> {
 
 #[tauri::command]
 pub fn xvf_write(app: AppHandle, name: String, values: Vec<Value>) -> Result<(), String> {
-    let param = parameters::find(&name).ok_or_else(|| format!("Unknown parameter: {}", name))?;
-    let floats = normalize_values(param, values)?;
     let guard = CURRENT_DEVICE
         .lock()
         .map_err(|e| format!("lock poisoned: {}", e))?;
     let dev = guard
         .as_ref()
         .ok_or_else(|| XvfError::NotConnected.to_string())?;
+    let param = parameters::find_for(dev.variant(), &name)
+        .ok_or_else(|| format!("Unknown parameter: {}", name))?;
+    let floats = normalize_values(param, values)?;
     match dev.write_parameter(param, &floats) {
         Ok(()) => {
             emit_log(&app, "info", format!("Write {} = {:?}", name, floats));
@@ -548,7 +565,7 @@ pub fn xvf_read_many(app: AppHandle, names: Vec<String>) -> Vec<ReadManyResult> 
 
     names
         .into_iter()
-        .map(|name| match parameters::find(&name) {
+        .map(|name| match parameters::find_for(dev.variant(), &name) {
             Some(p) => match dev.read_parameter(p) {
                 Ok(vs) => ReadManyResult {
                     name,

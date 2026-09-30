@@ -217,12 +217,16 @@ export function useXvf(): UseXvfResult {
   }, [pushDfuOutput]);
 
   // --- catalog ---
+  // Variant-aware: refetch when the connected device's PID changes so the
+  // parameter page only lists commands the board actually supports.
+  // Unknown PIDs fall back to the union table on both sides.
+  const currentPid = current?.pid;
   useEffect(() => {
     xvf
-      .listCommands()
+      .listCommands(currentPid)
       .then((list) => setCommands(list))
       .catch((e) => pushLog("error", `Load catalog failed: ${errorMessage(e)}`));
-  }, [pushLog]);
+  }, [currentPid, pushLog]);
 
   // --- initial device list + current ---
   const refreshDevices = useCallback(async () => {

@@ -11,7 +11,7 @@ use rusb::{
     request_type, Context, Device, DeviceHandle, Direction, Recipient, RequestType, UsbContext,
 };
 
-use super::parameters::{self, response_length, Parameter};
+use super::parameters::{self, response_length, BoardVariant, Parameter};
 
 static USB_CONTEXT: Lazy<Context> =
     Lazy::new(|| Context::new().expect("failed to create libusb context"));
@@ -166,6 +166,9 @@ fn read_strings<T: UsbContext>(
 pub struct XvfDevice {
     handle: DeviceHandle<Context>,
     descriptor: DeviceDescriptor,
+    /// Board variant derived from the PID. `None` for unknown PIDs; callers
+    /// treat that as "union of all parameter tables".
+    variant: Option<BoardVariant>,
 }
 
 impl XvfDevice {
@@ -205,7 +208,12 @@ impl XvfDevice {
                 serial,
                 is_dfu: descriptor_has_dfu,
             };
-            let mut xvf = XvfDevice { handle, descriptor };
+            let variant = BoardVariant::from_pid(descriptor.pid);
+            let mut xvf = XvfDevice {
+                handle,
+                descriptor,
+                variant,
+            };
             let runtime_available = xvf.runtime_probe_available();
             xvf.descriptor.is_dfu = !runtime_available;
             log::info!(
@@ -218,6 +226,7 @@ impl XvfDevice {
                 runtime_available,
                 xvf.descriptor.is_dfu
             );
+            log::info!("[xvf] board variant for pid=0x{:04x}: {:?}", xvf.descriptor.pid, xvf.variant);
             return Ok(xvf);
         }
         Err(XvfError::NotFound {
@@ -231,6 +240,11 @@ impl XvfDevice {
 
     pub fn descriptor(&self) -> &DeviceDescriptor {
         &self.descriptor
+    }
+
+    /// Board variant used for variant-aware parameter lookup.
+    pub fn variant(&self) -> Option<BoardVariant> {
+        self.variant
     }
 
     pub fn is_dfu(&self) -> bool {
